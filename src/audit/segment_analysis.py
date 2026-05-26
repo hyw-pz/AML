@@ -32,6 +32,19 @@ import seaborn as sns
 logger = logging.getLogger(__name__)
 
 
+def _tiered_cut(series: pd.Series, labels: list) -> pd.Series:
+    """Quantile-cut a series into len(labels) tiers, gracefully collapsing when
+    low-cardinality data produces fewer unique bin edges than requested."""
+    q = len(labels)
+    raw = pd.qcut(series, q=q, duplicates="drop")
+    cats = raw.cat.categories.tolist()
+    n = len(cats)
+    step = (q - 1) / max(n - 1, 1)
+    label_map = {c: labels[round(i * step)] for i, c in enumerate(cats)}
+    renamed = raw.map(label_map)
+    return renamed.astype(pd.CategoricalDtype(categories=labels, ordered=True))
+
+
 # ── Segment feature derivation ────────────────────────────────────────────────
 
 def derive_account_segments(txns: pd.DataFrame) -> pd.DataFrame:
@@ -60,22 +73,10 @@ def derive_account_segments(txns: pd.DataFrame) -> pd.DataFrame:
     agg["daily_tx_rate"]    = agg["total_tx"] / agg["account_age_days"]
 
     # Volume tier
-    vol_q = agg["daily_tx_rate"].quantile([0.33, 0.67])
-    agg["tx_volume_tier"] = pd.cut(
-        agg["daily_tx_rate"],
-        bins=[-np.inf, vol_q[0.33], vol_q[0.67], np.inf],
-        labels=["LOW", "MEDIUM", "HIGH"],
-        duplicates="drop",
-    )
+    agg["tx_volume_tier"] = _tiered_cut(agg["daily_tx_rate"], ["LOW", "MEDIUM", "HIGH"])
 
     # Amount tier
-    amt_q = agg["avg_amount"].quantile([0.33, 0.67])
-    agg["amount_tier"] = pd.cut(
-        agg["avg_amount"],
-        bins=[-np.inf, amt_q[0.33], amt_q[0.67], np.inf],
-        labels=["LOW", "MEDIUM", "HIGH"],
-        duplicates="drop",
-    )
+    agg["amount_tier"] = _tiered_cut(agg["avg_amount"], ["LOW", "MEDIUM", "HIGH"])
 
     # Account age bucket
     agg["age_bucket"] = pd.cut(
